@@ -1,0 +1,39 @@
+{
+  "name": "livora-study",
+  "version": "2.3.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "validate:content": "vitest run tests/content.test.ts",
+    "e2e": "python3 scripts/e2e.py",
+    "db:migrate": "tsx scripts/db.ts migrate",
+    "db:seed": "tsx scripts/db.ts seed",
+    "db:setup": "tsx scripts/db.ts setup",
+    "db:reset": "tsx scripts/db.ts reset",
+    "e2e:home": "python3 scripts/e2e-home.py",
+    "e2e:staff": "python3 scripts/e2e-staff.py",
+    "doctor": "tsx scripts/doctor.ts",
+    "dev:local": "tsx scripts/local-db.ts",
+    "e2e:characters": "python3 scripts/e2e-characters.py"
+  },
+  "dependencies": {
+    "next": "16.5.1",
+    "postgres": "^3.4.7",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "embedded-postgres": "^17.6.0-beta.15",
+    "tsx": "^4.23.15",
+    "typescript": "^5",
+    "vitest": "^5.1.2"
+  }
+}
