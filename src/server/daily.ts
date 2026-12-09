@@ -5,6 +5,7 @@ import { aiConfigured, aiModel } from "./ai/provider";
 import { generateAptitudeAi, generateCurrentAffairsAi } from "./ai/generate";
 import { templateAptitudeSet } from "@/lib/aptitude-templates";
 import type { QuizSet } from "@/content/types";
+import { demoCurrentAffairs } from "@/content/demo-current-affairs"; // TEMPORARY DEMO BANK
 
 // Fully automatic daily sets: for every grade, each day gets
 //   • Aptitude — Q1–Q5 rule structure with a short lesson. AI (Gemini or Claude) when a key is
@@ -85,7 +86,7 @@ async function loadSet(id: string): Promise<QuizSet | undefined> {
 
 async function generateInto(id: string, grade: number, date: string, kind: DailyKind) {
   const started = Date.now();
-  const save = async (set: QuizSet | null, status: "published" | "unavailable" | "failed", source: "ai" | "template", meta: Record<string, unknown>) => {
+  const save = async (set: QuizSet | null, status: "published" | "unavailable" | "failed", source: "ai" | "template"|"seed", meta: Record<string, unknown>) => {
     await sql`
       update quiz_sets set
         version = case when status = 'generating' and questions <> '[]'::jsonb then version + 1 else version end,
@@ -110,6 +111,19 @@ async function generateInto(id: string, grade: number, date: string, kind: Daily
   }
 
   // Current Affairs
+    // ---- TEMPORARY DEMO BANK: prepared PIB lessons instead of AI (CA_DEMO_BANK=on). To remove: delete this block,
+  // ---- the import of demoCurrentAffairs above, and src/content/demo-current-affairs.ts.
+  if (process.env.CA_DEMO_BANK === "on") {
+    const used = await sql`select title from quiz_sets where kind = 'current-affairs' and grade = ${grade} and school_id is null and title <> '' and id <> ${id} and date >= ${date}::date - 6 order by date desc`;
+    const [current] = await sql`select title, meta from quiz_sets where id = ${id}`;
+    const shownToday: string[] = current?.meta?.demoShown ?? []; // every lesson this set has shown today, oldest first
+    const demo = demoCurrentAffairs(grade, date, [...[...shownToday].reverse(), ...used.map((r) => r.title)], current?.title || null);
+    if (demo) {
+      const intro = demo.intro as { source: { name: string; url: string } };
+      return save(demo, "published", "seed", { demoBank: true, validated: true, demoShown: [...shownToday, demo.title].slice(-10), sources: [{ title: intro.source.name, url: intro.source.url }] });
+    }
+  }
+  // ---- end TEMPORARY DEMO BANK
   if (!aiConfigured()) return save(null, "unavailable", "ai", { reason: "Current Affairs needs an AI key (Gemini or Claude, with web search) so news is real and sourced." });
   try {
     const recent = await sql`select title from quiz_sets where kind = 'current-affairs' and grade = ${grade} and status = 'published' and date >= ${prevDay(prevDay(prevDay(date)))}::date order by date desc limit 5`;

@@ -25,6 +25,14 @@ A mobile-first study app with three roles that all sign in on one School Login (
 
 **Existing Supabase database?** Run `npm run db:setup` once. It applies the new migration and adds the demo classmates and banners; existing users are kept. Re-running `npm run db:seed` before a demo refreshes the classmates' scores for the current week.
 
+**Gemini model fallback (v2.3.1):** `GEMINI_MODEL` can list several models, separated by commas. If Google says a model is retired or not offered to your key (404), or it's out of quota (429), the app moves on to the next one. It remembers the model that worked and tries it first next time. Without `GEMINI_MODEL`, it uses `gemini-3.5-flash`, then `gemini-3.5-flash-lite`, then `gemini-2.5-flash`. The admin page shows the model in use and the backups.
+
+**OpenAI / GPT (v2.3.2):** set `OPENAI_API_KEY` and `AI_PROVIDER=openai`. This uses OpenAI's Responses API:
+- Current Affairs research uses OpenAI's `web_search` tool, and its sources are kept on the set.
+- Questions come back as structured JSON, then pass through the same rule checks as the other providers.
+
+`OPENAI_MODEL` can list several models, separated by commas; the default is `gpt-6.2-astra`, then `gpt-5.5`. The app uses the same automatic model fallback as Gemini. If more than one key is set, `AI_PROVIDER` decides which provider is used.
+
 ## Publish to Vercel (for a client demo)
 
 You'll get a link like `livora-study.vercel.app` that uses the same Supabase database you already set up.

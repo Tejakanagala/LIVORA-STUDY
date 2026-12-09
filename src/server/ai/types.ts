@@ -11,6 +11,8 @@ export interface AiCall {
   schema?: object;
   /** Ground the answer with web search (used for current affairs). */
   search?: boolean;
+    /** Only search these sites, e.g. ["pib.gov.in"] (OpenAI and Claude; Gemini can't filter, so results are checked afterwards). */
+  domains?: string[];
   temperature?: number;
 }
 

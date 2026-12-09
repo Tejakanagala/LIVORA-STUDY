@@ -1,4 +1,4 @@
-// Test double for the Gemini REST API (generateContent) AND the Anthropic Messages API (/v1/messages). Lets the AI paths run
+// Test double for the Gemini REST API (generateContent), the Anthropic Messages API (/v1/messages) AND the OpenAI Responses API (/v1/responses). Lets the AI paths run
 // end to end without a real key:  GEMINI_BASE_URL=http://localhost:4010 GEMINI_API_KEY=test
 // Behaviour:
 //   • google_search calls  → research text + grounding sources (Class 9: no sources)
@@ -14,8 +14,17 @@ const q = (prompt, options, correctIndex, explanation, tags) => ({ prompt, optio
 
 let mode = "gemini";
 let anthropicJson = false;
+let openaiWrap = false;
 function reply(res, text, extra = {}) {
   res.writeHead(200, { "content-type": "application/json" });
+  if (mode === "openai") {
+    const chunks = extra.groundingMetadata?.groundingChunks ?? [];
+    const output = [];
+    if (extra.searched) output.push({ type: "web_search_call", id: "ws_1", status: "completed", action: { type: "search", query: "news", sources: chunks.map((c) => ({ type: "url", url: c.web.uri })) } });
+    const body = openaiWrap ? JSON.stringify({ items: JSON.parse(text) }) : text;
+    output.push({ type: "message", id: "msg_1", role: "assistant", status: "completed", content: [{ type: "output_text", text: body, annotations: chunks.map((c) => ({ type: "url_citation", url: c.web.uri, title: c.web.title, start_index: 0, end_index: 1 })) }] });
+    return res.end(JSON.stringify({ id: "resp_1", object: "response", status: "completed", model: "mock", output }));
+  }
   if (mode === "gemini") return res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text }] }, finishReason: "STOP", ...extra }] }));
   // Anthropic Messages API shape
   const chunks = extra.groundingMetadata?.groundingChunks ?? [];
@@ -39,7 +48,29 @@ http
       calls++;
       if (req.url === "/__calls") return res.end(String(calls));
       const isAnthropic = req.url.startsWith("/v1/messages");
-      mode = isAnthropic ? "anthropic" : "gemini";
+      const isOpenAI = req.url.startsWith("/v1/responses");
+      mode = isOpenAI ? "openai" : isAnthropic ? "anthropic" : "gemini";
+      if (isOpenAI) {
+        const body = JSON.parse(raw || "{}");
+        if (req.headers.authorization !== "Bearer test") {
+          res.writeHead(401, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "Incorrect API key provided", code: "invalid_api_key" } }));
+        }
+        if (body.model === "retired-model") {
+          res.writeHead(404, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "The model `retired-model` does not exist or you do not have access to it.", code: "model_not_found" } }));
+        }
+        if ("temperature" in body) {
+          res.writeHead(400, { "content-type": "application/json" });
+          return res.end(JSON.stringify({ error: { message: "Unsupported parameter: 'temperature' is not supported with this model.", code: "unsupported_parameter" } }));
+        }
+        // Re-shape into the Gemini-style request the handlers below understand.
+        const searchingOA = (body.tools ?? []).some((t) => t.type === "web_search");
+        const fmt = body.text?.format;
+        openaiWrap = !!(fmt?.type === "json_schema" && fmt.schema?.properties?.items && fmt.schema?.required?.includes("items") && Object.keys(fmt.schema.properties).length === 1);
+        raw = JSON.stringify({ contents: [{ parts: [{ text: String(body.input ?? "") }] }], tools: searchingOA ? [{ google_search: {} }] : undefined });
+        req.headers["x-goog-api-key"] = "test";
+      }
       const key = isAnthropic ? req.headers["x-api-key"] : req.headers["x-goog-api-key"];
       if (key !== "test" || (isAnthropic && !req.headers["anthropic-version"])) {
         res.writeHead(isAnthropic ? 401 : 403, { "content-type": "application/json" });

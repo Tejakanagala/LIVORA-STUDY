@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireRole } from "@/lib/auth";
 import { sql } from "@/server/db";
-import { aiConfigured, aiModel, aiProviderLabel } from "@/server/ai/provider";
+import { aiConfigured, aiModel, aiModelList, aiProviderLabel } from "@/server/ai/provider";
 import { todayIn } from "@/server/daily";
 import { DailyTable } from "./DailyTable";
 import { dailyRows, schoolGrades } from "./data";
@@ -42,10 +42,10 @@ export default async function AdminHome() {
       <section className="section card" data-testid="ai-status">
         <h2>AI generation</h2>
         {aiConfigured() ? (
-          <p className="small" style={{ margin: 0 }}>{aiProviderLabel()} is connected (model <code>{aiModel()}</code>). Daily Aptitude and Current Affairs sets are generated automatically for every class and validated before students see them. Teachers can generate question-bank questions.</p>
+          <p className="small" style={{ margin: 0 }}>{aiProviderLabel()} is connected (model <code>{aiModel()}</code>{aiModelList().length > 1 ? <> · backups: <code>{aiModelList().filter((m) => m !== aiModel()).join(", ")}</code></> : null}). Daily Aptitude and Current Affairs sets are generated automatically for every class and validated before students see them. Teachers can generate question-bank questions.</p>
         ) : (
           <p className="small" style={{ margin: 0 }}>
-            <strong>No AI key added yet.</strong> Add <code>GEMINI_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> (Claude) to .env.local and restart to switch on AI. Until then, daily Aptitude uses the built-in rule-based generator, Current Affairs is paused (news must come from real sources), and teachers write bank questions by hand.
+            <strong>No AI key added yet.</strong> Add <code>OPENAI_API_KEY</code> (GPT), <code>GEMINI_API_KEY</code> or <code>ANTHROPIC_API_KEY</code> (Claude) to .env.local and restart to switch on AI. Until then, daily Aptitude uses the built-in rule-based generator, Current Affairs is paused (news must come from real sources), and teachers write bank questions by hand.
           </p>
         )}
       </section>

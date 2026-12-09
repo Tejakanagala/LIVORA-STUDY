@@ -12,7 +12,7 @@ describe("session cookie", () => {
     const [payload, sig] = v.split(".");
     const forged = Buffer.from(JSON.stringify({ uid: "6f1d2c3b-0000-4222-8333-944455556666", exp: Date.now() + 1e6 })).toString("base64url");
     expect(readSessionValue(`${forged}.${sig}`)).toBeNull();
-    expect(readSessionValue(`${payload}.x${sig.slice(1)}`)).toBeNull();
+    expect(readSessionValue(`${payload}.${sig[0] === "x" ? "y" : "x"}${sig.slice(1)}`)).toBeNull(); // always a different first character
     expect(readSessionValue(createSessionValue(id, Date.now() - 31 * 86_400_000))).toBeNull();
     expect(readSessionValue(undefined)).toBeNull();
   });

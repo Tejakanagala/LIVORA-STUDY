@@ -49,8 +49,21 @@ else {
 // 3. other settings
 if (process.env.AUTH_SECRET && process.env.AUTH_SECRET.length >= 16) ok("AUTH_SECRET is set");
 else bad("AUTH_SECRET missing or too short", "Add AUTH_SECRET=<at least 16 random characters> to .env.local (needed for npm start).");
-if (process.env.GEMINI_API_KEY) ok(`GEMINI_API_KEY is set (model ${process.env.GEMINI_MODEL || "gemini-2.5-flash"})`);
-else info("GEMINI_API_KEY not set yet — the app runs; AI features stay off until you add it.");
+{
+  const keys = [
+    ["openai", "OPENAI_API_KEY", process.env.OPENAI_MODEL || "gpt-6.2-astra, gpt-5.5"],
+    ["gemini", "GEMINI_API_KEY", process.env.GEMINI_MODEL || "gemini-3.5-flash, gemini-3.5-flash-lite, gemini-2.5-flash"],
+    ["claude", "ANTHROPIC_API_KEY", process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5"],
+  ] as const;
+  const set = keys.filter(([, k]) => process.env[k]);
+  for (const [, k, m] of set) ok(`${k} is set (models: ${m})`);
+  const want = (process.env.AI_PROVIDER || "").toLowerCase();
+  const alias: Record<string, string> = { gpt: "openai", chatgpt: "openai", anthropic: "claude", google: "gemini" };
+  const chosen = alias[want] ?? want;
+  if (!set.length) info("No AI key set yet — the app runs; AI features stay off until you add OPENAI_API_KEY, GEMINI_API_KEY or ANTHROPIC_API_KEY.");
+  else if (chosen && !set.some(([p]) => p === chosen)) bad(`AI_PROVIDER=${process.env.AI_PROVIDER} but that provider's key isn't set`, `Add its key, or change AI_PROVIDER to one of: ${set.map(([p]) => p).join(", ")}.`);
+  else ok(`AI provider in use: ${chosen || set[0][0]}`);
+}
 
 // 4. database connection + tables
 (async () => {

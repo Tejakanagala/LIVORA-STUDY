@@ -3,6 +3,7 @@ import { APTITUDE_SLOTS, type AptitudeSlot, type CurrentAffairsIntro, type Optio
 import { subtopicFor } from "@/lib/aptitude-templates";
 import { questionProblems, validateAptitude, validateQuestions } from "@/lib/validation";
 import { ai, parseJson, AiError } from "./provider";
+import { gradeLevelProblems, gradeLimits, isPibSource, isPibUrl } from "@/lib/grade-level";
 
 // Everything the AI writes is validated against the same rules as reviewed
 // content before it is saved or shown. Anything that fails is rejected.
@@ -174,63 +175,87 @@ Also write a short lesson paragraph and one worked example that teach the Q4 con
   throw new AiError(`AI Aptitude set failed validation: ${lastIssues.join("; ")}`);
 }
 
-// ------------------------------------------------------------------ daily Current Affairs (grounded, two calls)
+// ------------------------------------------------------------------ daily Current Affairs (PIB only, two calls)
+// Call 1 searches ONLY the Press Information Bureau (pib.gov.in), the Government
+// of India's official news releases. Call 2 turns those facts into a lesson for
+// the student's class. Checks before anything is published:
+//   • at least one source is a PIB page (otherwise nothing is published)
+//   • the story is from the last 14 days
+//   • the passage and questions are written for this class or easier
+//     (reading level, sentence length, difficult words, unsuitable topics);
+//     if not, the AI gets one more try with the problems listed
+
+export const PIB_DOMAINS = ["pib.gov.in"];
 
 export async function generateCurrentAffairsAi(grade: number, date: string, recentHeadlines: string[]): Promise<{ set: QuizSet; model: string; sources: { title: string; url: string }[] }> {
   const id = `g${grade}-${date}-current-affairs`;
-  // Call 1 — Google Search grounding gathers real, recent, sourced facts.
   const found = await ai({
-    system: "You are a careful news researcher for school students. Report only facts supported by the search results.",
-    prompt: `Find one important, child-appropriate news story from the 7 days before ${date} that is useful for Indian school students in Class ${grade} (science, space, environment, India, world, sports or technology). Avoid violence, crime and politics-heavy stories.
+    system: "You are a careful news researcher for school students. Use ONLY press releases from the Press Information Bureau of India (pib.gov.in). Report only facts stated in those releases.",
+    prompt: `Search pib.gov.in (Press Information Bureau, Government of India) for one press release from the 7 days before ${date} that suits Indian school students in Class ${grade}: science, space, environment, health, education, sports, culture, technology or a national achievement. Choose a positive, easy-to-explain story. Avoid crime, violence, defence operations and party politics.
 ${recentHeadlines.length ? `Do not choose any of these recent stories: ${recentHeadlines.join("; ")}.` : ""}
 Reply in plain text with:
 HEADLINE: ...
 EVENT_DATE: YYYY-MM-DD
-PUBLISHER: name of the main source
+PUBLISHER: Press Information Bureau (name of the ministry)
+PIB_URL: the pib.gov.in link of the press release
 FACTS:
-- 6 to 8 short factual points`,
+- 6 to 8 short factual points from that release`,
     search: true,
+    domains: PIB_DOMAINS,
     temperature: 0.3,
   });
+  const listed = found.text.match(/PIB_URL:\s*(\S+)/)?.[1];
+  const pibSources = [...(listed && isPibUrl(listed) ? [{ title: "Press Information Bureau", url: listed }] : []), ...found.sources.filter(isPibSource)];
   if (!found.sources.length) throw new AiError("No sources came back from web search, so the story can't be verified.");
+  if (!pibSources.length || !found.sources.some(isPibSource))
+    throw new AiError(`The story didn't come from PIB (sources: ${found.sources.map((x) => x.title || x.url).slice(0, 3).join(", ")}). Only pib.gov.in releases are used.`);
   const eventDate = found.text.match(/EVENT_DATE:\s*(\d{4}-\d{2}-\d{2})/)?.[1];
-  const publisher = found.text.match(/PUBLISHER:\s*(.+)/)?.[1]?.trim();
   if (!eventDate) throw new AiError("The news research did not include an event date.");
   const age = (Date.parse(date) - Date.parse(eventDate)) / 86_400_000;
   if (!(age >= -1 && age <= 14)) throw new AiError(`The story's date (${eventDate}) is not recent enough for ${date}.`);
+  const ministry = found.text.match(/PUBLISHER:\s*(.+)/)?.[1]?.trim();
 
-  // Call 2 — no tools: turn the grounded facts into a lesson passage + 5 questions as JSON.
-  const shaped = await ai({
-    system: "You write short reading lessons and quizzes for Indian school students. Use ONLY the facts given. Do not add any fact that is not in them.",
-    prompt: `Facts (from verified sources):
+  const L = gradeLimits(grade);
+  let feedback = "";
+  let lastIssues: string[] = [];
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const shaped = await ai({
+      system: "You write short reading lessons and quizzes for Indian school students. Use ONLY the facts given. Do not add any fact that is not in them. Write simply for the class you are given — never above it.",
+      prompt: `Facts (from verified sources):
 ${found.text}
 
-Write for a Class ${grade} student:
+Write for a Class ${grade} student (age about ${grade + 5}):
 - headline (max 12 words)
-- passage: 2 or 3 short paragraphs, 110–170 words in total, at a Class ${grade} reading level, using only the facts above
-- exactly 5 multiple-choice questions answerable from the passage alone, each with four distinct options, one correct answer, a short explanation (under 300 characters) and 2–3 lowercase tags`,
-    schema: {
-      type: "OBJECT",
-      properties: { headline: { type: "STRING" }, passage: { type: "ARRAY", items: { type: "STRING" } }, questions: { type: "ARRAY", items: AI_QUESTION } },
-      required: ["headline", "passage", "questions"],
-    },
-    temperature: 0.4,
-  });
-  const out = parseJson<{ headline: string; passage: string[]; questions: AiQuestion[] }>(shaped.text);
-  const intro: CurrentAffairsIntro = {
-    kind: "current-affairs",
-    headline: out.headline?.trim() || "Today's news",
-    eventDate,
-    source: { name: publisher || found.sources[0].title || "Web sources", url: found.sources[0].url },
-    passage: (out.passage ?? []).map((p) => p.trim()).filter(Boolean),
-  };
-  const questions = (out.questions ?? []).slice(0, 5).map((q, i) =>
-    toQuestion(q, `${id}-q${i + 1}`, i % 2 ? { id: "ca-comprehension", label: "Reading for detail" } : { id: "ca-news", label: "Current affairs" }, {}),
-  );
-  const set: QuizSet = { id, version: 1, grade, date, kind: "current-affairs", status: "approved", title: intro.headline, intro, questions };
-  const issues = validateQuestions(set).map((x) => x.message);
-  const words = intro.passage.join(" ").split(/\s+/).length;
-  if (words < 60) issues.push("passage too short");
-  if (issues.length) throw new AiError(`AI Current Affairs set failed validation: ${issues.join("; ")}`);
-  return { set, model: shaped.model, sources: found.sources };
+- passage: 2 or 3 short paragraphs, 110–170 words in total, using only the facts above
+- reading level: Class ${grade} or easier. Sentences of about ${L.maxAvgSentenceWords - 4} words, none longer than ${L.maxSentenceWords - 6}. Use everyday words; if you must use a hard word or an official scheme name, explain it in simple words.
+- exactly 5 multiple-choice questions answerable from the passage alone, each a short simple sentence with four distinct options, one correct answer, a short explanation (under 300 characters) and 2–3 lowercase tags${feedback}`,
+      schema: {
+        type: "OBJECT",
+        properties: { headline: { type: "STRING" }, passage: { type: "ARRAY", items: { type: "STRING" } }, questions: { type: "ARRAY", items: AI_QUESTION } },
+        required: ["headline", "passage", "questions"],
+      },
+      temperature: 0.4,
+    });
+    const out = parseJson<{ headline: string; passage: string[]; questions: AiQuestion[] }>(shaped.text);
+    const intro: CurrentAffairsIntro = {
+      kind: "current-affairs",
+      headline: out.headline?.trim() || "Today's news",
+      eventDate,
+      source: { name: ministry && /PIB|Press Information Bureau/i.test(ministry) ? ministry : `Press Information Bureau${ministry ? ` (${ministry})` : ""}`, url: pibSources[0].url },
+      passage: (out.passage ?? []).map((p) => p.trim()).filter(Boolean),
+    };
+    const questions = (out.questions ?? []).slice(0, 5).map((q, i) =>
+      toQuestion(q, `${id}-q${i + 1}`, i % 2 ? { id: "ca-comprehension", label: "Reading for detail" } : { id: "ca-news", label: "Current affairs" }, {}),
+    );
+    const set: QuizSet = { id, version: 1, grade, date, kind: "current-affairs", status: "approved", title: intro.headline, intro, questions };
+    const issues = validateQuestions(set).map((x) => x.message);
+    const words = intro.passage.join(" ").split(/\s+/).length;
+    if (words < 60) issues.push("passage too short");
+    const textsToCheck = [intro.headline, ...questions.flatMap((q) => [q.prompt, ...q.options.map((o) => o.text)])];
+    issues.push(...gradeLevelProblems(grade, intro.passage, textsToCheck).map((x) => `${x.field}: ${x.message}`));
+    if (!issues.length) return { set, model: shaped.model, sources: pibSources };
+    lastIssues = issues;
+    feedback = `\n\nYour previous attempt was not right for Class ${grade} — fix these problems:\n${issues.map((x) => `- ${x}`).join("\n")}`;
+  }
+  throw new AiError(`AI Current Affairs set failed validation for Class ${grade}: ${lastIssues.join("; ")}`);
 }

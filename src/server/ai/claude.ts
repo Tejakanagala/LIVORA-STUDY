@@ -31,7 +31,7 @@ type Block =
   | { type: "web_search_tool_result"; content: { url?: string; title?: string }[] | { type: string; error_code?: string } }
   | { type: string; [k: string]: unknown };
 
-export async function claude({ system, prompt, schema, search, temperature = 0.7 }: AiCall): Promise<AiResult> {
+export async function claude({ system, prompt, schema, search, domains, temperature = 0.7 }: AiCall): Promise<AiResult> {
   const key = process.env.ANTHROPIC_API_KEY;
   if (!key) throw new AiError("Claude is not configured. Set ANTHROPIC_API_KEY.");
   const model = claudeModel();
@@ -42,7 +42,7 @@ export async function claude({ system, prompt, schema, search, temperature = 0.7
   const inputSchema = schema ? (wrapped ? { type: "object", properties: { items: toJsonSchema(schema) }, required: ["items"] } : toJsonSchema(schema)) : undefined;
   const tools = [
     ...(inputSchema ? [{ name: "submit", description: "Submit the answer in the required structure.", input_schema: inputSchema }] : []),
-    ...(search ? [{ type: "web_search_20250305", name: "web_search", max_uses: 5 }] : []),
+       ...(search ? [{ type: "web_search_20250305", name: "web_search", max_uses: 5, ...(domains?.length ? { allowed_domains: domains } : {}) }] : []),
   ];
 
   const messages: { role: "user" | "assistant"; content: unknown }[] = [{ role: "user", content: prompt }];
